@@ -147,17 +147,59 @@ function roundRect(x, y, w, h, r){
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
+// Left edge of the callout (speech bubble) that the photo must not touch
+const LEFT_LIMIT = y => (y < 670 ? 712 : 636);
+const RIGHT_LIMIT = 1100, TOP_LIMIT = 436;
+function rowExtents(img, useCut){
+  if (img._ext) return img._ext;
+  const w = img.width, h = img.height, L = new Int32Array(h).fill(-1), R = new Int32Array(h).fill(-1);
+  if (!useCut){ L.fill(0); R.fill(w - 1); }
+  else {
+    const d = img.getContext('2d').getImageData(0, 0, w, h).data;
+    for (let y = 0; y < h; y++){
+      let l = -1, r = -1;
+      for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 40){ l = x; break; }
+      if (l >= 0) for (let x = w - 1; x >= l; x--) if (d[(y * w + x) * 4 + 3] > 40){ r = x; break; }
+      L[y] = l; R[y] = r;
+    }
+  }
+  img._ext = {L, R}; return img._ext;
+}
 function drawPhoto(){
   const useCut = !!state.cutout;
   const img = useCut ? state.cutout : state.cropped;
-  if (!img) return;
-  const base = Math.min(PHOTO.height / img.height, PHOTO.maxW / img.width);
-  const sc = base * state.scale;
-  const dw = img.width * sc, dh = img.height * sc;
-  const dx = PHOTO.cx - dw / 2 + state.offX;
-  const dy = PHOTO.bottom - dh + state.offY;
+  if (!img) { state.badgeCx = BADGE.cx; return; }
+  const {L, R} = rowExtents(img, useCut);
+  let sc = Math.min(PHOTO.height / img.height, 470 / img.width);
+  let dx, dy, dw, dh;
+  for (let iter = 0; iter < 12; iter++){
+    dw = img.width * sc; dh = img.height * sc;
+    dy = PHOTO.bottom - dh;
+    dx = PHOTO.cx - dw / 2;
+    // push right until no row touches the callout
+    let need = 0;
+    const step = Math.max(1, Math.floor(img.height / 300));
+    for (let r = 0; r < img.height; r += step){
+      if (L[r] < 0) continue;
+      const y = dy + r * sc, lx = dx + L[r] * sc;
+      need = Math.max(need, LEFT_LIMIT(y) - lx);
+    }
+    dx += need;
+    let over = 0;
+    for (let r = 0; r < img.height; r += step){
+      if (R[r] < 0) continue;
+      over = Math.max(over, dx + R[r] * sc - RIGHT_LIMIT);
+    }
+    if (over <= 0) break;
+    sc *= 0.96;   // too wide: shrink a little and try again
+  }
+  // badge follows the photo centre (kept near the original spot)
+  let minL = Infinity, maxR = -Infinity;
+  for (let r = 0; r < img.height; r++){ if (L[r] >= 0){ minL = Math.min(minL, L[r]); maxR = Math.max(maxR, R[r]); } }
+  const centre = dx + ((minL + maxR) / 2) * sc;
+  state.badgeCx = Math.max(BADGE.cx, Math.min(870, centre));
   ctx.save();
-  ctx.beginPath(); PHOTO_CLIP.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.clip();
+  ctx.beginPath(); ctx.rect(600, TOP_LIMIT, RIGHT_LIMIT + 4 - 600, H - TOP_LIMIT); ctx.clip();
   if (!useCut){ roundRect(dx, dy, dw, dh + 40, 26); ctx.clip(); }
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, dx, dy, dw, dh);
@@ -183,7 +225,7 @@ function drawName(){
   // white pill (same as original, bottom runs off the poster edge)
   ctx.save();
   ctx.shadowColor = 'rgba(40,40,80,.18)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = -1;
-  ctx.fillStyle = '#ffffff'; roundRect(BADGE.cx - bw / 2, BADGE.top, bw, BADGE.h, 26); ctx.fill();
+  ctx.fillStyle = '#ffffff'; roundRect((state.badgeCx || BADGE.cx) - bw / 2, BADGE.top, bw, BADGE.h, 26); ctx.fill();
   ctx.restore();
 
   ctx.save();
@@ -192,7 +234,7 @@ function drawName(){
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = empty ? '#a4a8c2' : NAME_COLOR;
   const y = isML ? BADGE.baseline : BADGE.baseline - 1;
-  ctx.fillText(text, BADGE.cx, y);
+  ctx.fillText(text, state.badgeCx || BADGE.cx, y);
   ctx.restore();
 }
 
