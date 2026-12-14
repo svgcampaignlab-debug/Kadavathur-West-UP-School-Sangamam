@@ -84,7 +84,7 @@
   <div class="panel">
     <div class="step">
       <h3><span class="n">1</span> ഫോട്ടോ</h3>
-      <label class="upload" for="file"><span>📷</span><b>ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യുക</b><small>അപ്‌ലോഡ് ചെയ്ത ഉടനെ ക്രോപ്പ് ചെയ്യാം · ബാക്ക്ഗ്രൗണ്ട് തനിയെ മാറും</small></label>
+      <label class="upload" for="file"><span>📷</span><b>ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യുക</b><small>അപ്‌ലോഡ് ചെയ്ത ഉടനെ ക്രോപ്പ് ചെയ്യാം</small></label>
       <input type="file" id="file" accept="image/*">
       <button class="btn ghost" id="recrop" disabled>✂️ വീണ്ടും ക്രോപ്പ് ചെയ്യുക</button>
       <div class="status" id="status"><span id="statusText"></span><div class="bar" id="barWrap"><i id="bar"></i></div></div>
@@ -109,7 +109,7 @@
     <div class="mhead">✂️ ഫോട്ടോ ക്രോപ്പ് ചെയ്യുക</div>
     <div class="crop-area"><img id="cropImg" alt=""></div>
     <div class="tools">
-      <button class="chip on" data-ar="0.85">പോസ്റ്റർ അളവ്</button>
+      <button class="chip on" data-ar="0.88">പോസ്റ്റർ അളവ്</button>
       <button class="chip" data-ar="0.75">3:4</button>
       <button class="chip" data-ar="1">1:1</button>
       <button class="chip" data-ar="NaN">ഫ്രീ</button>
@@ -147,62 +147,27 @@ function roundRect(x, y, w, h, r){
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
-// Left edge of the callout (speech bubble) that the photo must not touch
-const LEFT_LIMIT = y => (y < 670 ? 712 : 636);
-const RIGHT_LIMIT = 1100, TOP_LIMIT = 436;
-function rowExtents(img, useCut){
-  if (img._ext) return img._ext;
-  const w = img.width, h = img.height, L = new Int32Array(h).fill(-1), R = new Int32Array(h).fill(-1);
-  if (!useCut){ L.fill(0); R.fill(w - 1); }
-  else {
-    const d = img.getContext('2d').getImageData(0, 0, w, h).data;
-    for (let y = 0; y < h; y++){
-      let l = -1, r = -1;
-      for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 40){ l = x; break; }
-      if (l >= 0) for (let x = w - 1; x >= l; x--) if (d[(y * w + x) * 4 + 3] > 40){ r = x; break; }
-      L[y] = l; R[y] = r;
-    }
-  }
-  img._ext = {L, R}; return img._ext;
-}
+// Photo frame: kept fully to the right of the callout, bottom runs to the poster edge (behind the name badge)
+const FRAME = {left: 714, right: 1098, top: 446, bottom: 782, maxW: 372, maxH: 336};
 function drawPhoto(){
-  const useCut = !!state.cutout;
-  const img = useCut ? state.cutout : state.cropped;
-  if (!img) { state.badgeCx = BADGE.cx; return; }
-  const {L, R} = rowExtents(img, useCut);
-  let sc = Math.min(PHOTO.height / img.height, 470 / img.width);
-  let dx, dy, dw, dh;
-  for (let iter = 0; iter < 12; iter++){
-    dw = img.width * sc; dh = img.height * sc;
-    dy = PHOTO.bottom - dh;
-    dx = PHOTO.cx - dw / 2;
-    // push right until no row touches the callout
-    let need = 0;
-    const step = Math.max(1, Math.floor(img.height / 300));
-    for (let r = 0; r < img.height; r += step){
-      if (L[r] < 0) continue;
-      const y = dy + r * sc, lx = dx + L[r] * sc;
-      need = Math.max(need, LEFT_LIMIT(y) - lx);
-    }
-    dx += need;
-    let over = 0;
-    for (let r = 0; r < img.height; r += step){
-      if (R[r] < 0) continue;
-      over = Math.max(over, dx + R[r] * sc - RIGHT_LIMIT);
-    }
-    if (over <= 0) break;
-    sc *= 0.96;   // too wide: shrink a little and try again
-  }
-  // badge follows the photo centre (kept near the original spot)
-  let minL = Infinity, maxR = -Infinity;
-  for (let r = 0; r < img.height; r++){ if (L[r] >= 0){ minL = Math.min(minL, L[r]); maxR = Math.max(maxR, R[r]); } }
-  const centre = dx + ((minL + maxR) / 2) * sc;
-  state.badgeCx = Math.max(BADGE.cx, Math.min(870, centre));
+  const img = state.cropped;
+  if (!img){ state.badgeCx = BADGE.cx; return; }
+  const ar = img.width / img.height;
+  let h = FRAME.maxH, w = h * ar;
+  if (w > FRAME.maxW){ w = FRAME.maxW; h = w / ar; }
+  const cx = Math.max(BADGE.cx, FRAME.left + w / 2 + 4);
+  const x = cx - w / 2, y = FRAME.bottom - h, r = 22;
+  state.badgeCx = Math.min(cx, 880);
+  // soft shadow + white border
   ctx.save();
-  ctx.beginPath(); ctx.rect(600, TOP_LIMIT, RIGHT_LIMIT + 4 - 600, H - TOP_LIMIT); ctx.clip();
-  if (!useCut){ roundRect(dx, dy, dw, dh + 40, 26); ctx.clip(); }
+  ctx.shadowColor = 'rgba(40,30,90,.28)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+  ctx.fillStyle = '#ffffff'; roundRect(x - 6, y - 6, w + 12, h + 40, r + 5); ctx.fill();
+  ctx.restore();
+  // photo exactly as uploaded/cropped – nothing removed or cut
+  ctx.save();
+  roundRect(x, y, w, h + 40, r); ctx.clip();
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.drawImage(img, x, y, w, h);
   ctx.restore();
 }
 
@@ -287,7 +252,7 @@ function setStatus(msg, type = '', pct = null){
 const hideStatus = () => $('status').className = 'status';
 
 /* ---------- crop ---------- */
-let cropper = null, currentAR = 0.85, flipped = 1;
+let cropper = null, currentAR = 0.88, flipped = 1;
 function openCropper(url){
   $('cropModal').classList.add('show');
   const img = $('cropImg');
@@ -307,11 +272,10 @@ $('flip').onclick = () => { if (cropper){ flipped *= -1; cropper.scaleX(flipped)
 $('cropCancel').onclick = () => $('cropModal').classList.remove('show');
 $('cropOk').onclick = async () => {
   if (!cropper) return;
-  const c = cropper.getCroppedCanvas({maxWidth: 1600, maxHeight: 1600, imageSmoothingQuality: 'high', fillColor: '#fff'});
+  const c = cropper.getCroppedCanvas({maxWidth: 1600, maxHeight: 1600, imageSmoothingQuality: 'high', fillColor: '#ffffff'});
   $('cropModal').classList.remove('show');
-  state.cropped = c; state.cutout = null; resetAdjust();
+  state.cropped = c; resetAdjust();
   $('recrop').disabled = false; render();
-  await processBackground();
 };
 $('file').onchange = e => {
   const f = e.target.files[0]; if (!f) return;
@@ -319,77 +283,6 @@ $('file').onchange = e => {
   state.orig = URL.createObjectURL(f); flipped = 1; openCropper(state.orig); e.target.value = '';
 };
 $('recrop').onclick = () => { if (state.orig){ flipped = 1; openCropper(state.orig); } };
-
-/* ---------- background removal ---------- */
-let imgly = null, busy = false;
-const toBlob = c => new Promise(r => c.toBlob(r, 'image/png'));
-function blobToCanvas(blob){
-  return new Promise((res, rej) => {
-    const i = new Image();
-    i.onload = () => { const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
-      c.getContext('2d').drawImage(i, 0, 0); URL.revokeObjectURL(i.src); res(c); };
-    i.onerror = rej; i.src = URL.createObjectURL(blob);
-  });
-}
-function trimAlpha(c){
-  const w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data;
-  let x0 = w, y0 = h, x1 = -1, y1 = -1;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 24){
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-  if (x1 < 0) return c;
-  const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
-  o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height); return o;
-}
-async function viaImgly(src){
-  if (!imgly) imgly = await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/+esm');
-  const fn = imgly.removeBackground || imgly.default;
-  const progress = (k, c, t) => {
-    const p = t ? c / t * 100 : null;
-    if (String(k).startsWith('fetch')) setStatus('AI ലോഡ് ചെയ്യുന്നു… (ആദ്യ തവണ മാത്രം)', '', p);
-    else setStatus('ബാക്ക്ഗ്രൗണ്ട് നീക്കം ചെയ്യുന്നു…', '', p ?? 80);
-  };
-  const blob = await toBlob(src);
-  let out;
-  try { out = await fn(blob, {model: 'medium', output: {format: 'image/png', quality: 1}, progress}); }
-  catch(e){ out = await fn(blob, {progress}); }
-  return blobToCanvas(out);
-}
-async function viaMediaPipe(src){
-  const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-  const v = await import(base + '/vision_bundle.mjs');
-  const fs = await v.FilesetResolver.forVisionTasks(base + '/wasm');
-  const seg = await v.ImageSegmenter.createFromOptions(fs, {
-    baseOptions: {modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite', delegate: 'CPU'},
-    runningMode: 'IMAGE', outputCategoryMask: false, outputConfidenceMasks: true});
-  const r = seg.segment(src), m = r.confidenceMasks[0], mw = m.width, mh = m.height, data = m.getAsFloat32Array();
-  const mc = document.createElement('canvas'); mc.width = mw; mc.height = mh;
-  const mx = mc.getContext('2d'), id = mx.createImageData(mw, mh);
-  for (let i = 0; i < mw * mh; i++){ const a = Math.min(1, Math.max(0, (1 - data[i] - .15) / .7)); id.data[i * 4 + 3] = a * 255; }
-  mx.putImageData(id, 0, 0);
-  const out = document.createElement('canvas'); out.width = src.width; out.height = src.height;
-  const o = out.getContext('2d'); o.drawImage(src, 0, 0);
-  o.globalCompositeOperation = 'destination-in'; o.filter = 'blur(1.2px)'; o.drawImage(mc, 0, 0, out.width, out.height);
-  try { r.close && r.close(); seg.close(); } catch(e){}
-  return out;
-}
-async function processBackground(){
-  if (!state.cropped || busy) return;
-  if (state.cutout){ render(); return; }
-  busy = true; $('download').disabled = $('share').disabled = true;
-  setStatus('ബാക്ക്ഗ്രൗണ്ട് നീക്കം ചെയ്യുന്നു… കാത്തിരിക്കുക', '', 5);
-  const src = state.cropped;
-  try{
-    let out;
-    try { out = await viaImgly(src); }
-    catch(e1){ console.warn(e1); setStatus('മറ്റൊരു രീതിയിൽ ശ്രമിക്കുന്നു…', '', 50); out = await viaMediaPipe(src); }
-    if (state.cropped !== src) return;
-    state.cutout = trimAlpha(out);
-    setStatus('✔ ബാക്ക്ഗ്രൗണ്ട് നീക്കം ചെയ്തു', 'ok'); setTimeout(hideStatus, 2500);
-  }catch(err){
-    console.error(err);
-    setStatus('ബാക്ക്ഗ്രൗണ്ട് നീക്കാൻ കഴിഞ്ഞില്ല – ഇന്റർനെറ്റ് ഓണാക്കി “വീണ്ടും ക്രോപ്പ് ചെയ്യുക” അമർത്തി ശരി കൊടുക്കുക.', 'err');
-  }finally{ busy = false; $('download').disabled = $('share').disabled = false; render(); }
-}
 
 /* ---------- inputs ---------- */
 $('name').addEventListener('input', e => {
